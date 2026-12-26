@@ -5,3 +5,11 @@
 local.properties
 *.iml
 .DS_Store
+
+# Android signing material belongs outside the repository.
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+key.properties

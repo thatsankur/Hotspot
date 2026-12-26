@@ -19,6 +19,34 @@ adb shell dpm set-device-owner com.example.wgrelay/.admin.RelayDeviceAdminReceiv
 
 Device Owner grants the hotspot permissions for the Android version and enables the **Block uninstall** control. The servers also run when the app is installed normally with the required runtime permissions.
 
+## Signed GitHub releases
+
+The release workflow runs when a `v*` tag is pushed. It tests and builds the unsigned APK, signs it in a separate job, verifies its signature, and publishes `wgrelay-release.apk` to the GitHub Release for that tag.
+
+In the GitHub repository, open **Settings → Secrets and variables → Actions → Repository secrets** and add:
+
+| Secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | The release keystore encoded as a single line of Base64 |
+| `ANDROID_KEYSTORE_PASSWORD` | The keystore password |
+| `ANDROID_KEY_ALIAS` | The release key alias |
+| `ANDROID_KEY_PASSWORD` | The password for the release key |
+
+For the keystore secret, stream the encoded file directly to the GitHub CLI from the connected checkout. This keeps the value out of terminal output and shell history.
+
+```sh
+base64 < /path/to/release.jks | tr -d '\r\n' | gh secret set ANDROID_KEYSTORE_BASE64
+```
+
+GitHub encrypts the repository secrets. Keep the original keystore and its passwords in a secure backup outside the repository, and reuse the release key for updates to existing installations. [GitHub Actions secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets)
+
+Commit and push the workflow before creating a tag. Update `versionCode` and `versionName` in `app/build.gradle.kts` for subsequent Android releases.
+
+```sh
+git tag v1.0.0
+git push origin v1.0.0
+```
+
 ## Connect devices
 
 1. Enable mobile data, turn off Android’s Internet tethering, and disconnect the phone from upstream Wi-Fi or Ethernet. On Android 10–12, enable Location.
