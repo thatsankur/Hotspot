@@ -1,0 +1,68 @@
+--- a/internal/openvpn/server.go
++++ b/internal/openvpn/server.go
+@@ -30,7 +30,19 @@
+ // mirrors the client's certificate-authenticated, AES-256-GCM profile: mutual
+ // TLS against a shared CA, key method 2, and P_DATA_V2 with server-assigned
+ // peer-ids.
++type PacketDevice interface {
++    Read([]byte) (int, error)
++    Write([]byte) (int, error)
++    Close() error
++    Name() string
++}
++
+ type ServerConfig struct {
++    // PacketDevice supplies a userspace IP data path when set.
++    PacketDevice PacketDevice
++    // OnListening is called after the packet pump and listener are ready.
++    OnListening func()
++
+ 	// CA, Cert, Key are PEM: the CA that client certificates must chain to, and
+ 	// the server's own certificate and private key (all required).
+ 	CA   []byte
+@@ -208,7 +220,8 @@
+ 	gate     *dataplane.Gate
+ 
+ 	listenAddr *net.UDPAddr
+-	tun        *dataplane.TUN
++	tun        PacketDevice
++	onListening func()
+ 	conn       *dataplane.PacketConn
+ 	pump       *dataplane.Pump
+ 
+@@ -294,10 +307,13 @@
+ 
+ 	// GSO: the kernel may hand the pump TCP super-frames to segment and batch
+ 	// (doc/scaling-the-data-path.md); falls back to a plain TUN transparently.
+-	tun, err := dataplane.OpenTUNGSO(cfg.TUNName)
+-	if err != nil {
+-		return nil, fmt.Errorf("openvpn: open TUN: %w", err)
+-	}
++	tun := cfg.PacketDevice
++    if tun == nil {
++        tun, err = dataplane.OpenTUNGSO(cfg.TUNName)
++        if err != nil {
++            return nil, fmt.Errorf("openvpn: open TUN: %w", err)
++        }
++    }
+ 
+ 	return &Server{
+ 		tlsCfg:     tlsCfg,
+@@ -313,6 +329,7 @@
+ 		logger:     logger,
+ 		listenAddr: &net.UDPAddr{IP: listenIP, Port: port},
+ 		tun:        tun,
++		onListening: cfg.OnListening,
+ 		clients:    make(map[string]*serverClient),
+ 		closed:     make(chan struct{}),
+ 	}, nil
+@@ -430,6 +447,9 @@
+ 	go s.pump.Run()
+ 
+ 	s.logger.Printf("openvpn: listening on %s, gateway %s", s.listenAddr, s.gateway)
++	if s.onListening != nil {
++		s.onListening()
++	}
+ 	s.readLoop()
+ 	return nil
+ }
