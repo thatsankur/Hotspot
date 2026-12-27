@@ -12,6 +12,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import com.example.wgrelay.client.ClientVpnService
 import com.example.wgrelay.MainActivity
 import com.example.wgrelay.R
 import com.example.wgrelay.admin.DeviceOwnerHelper
@@ -106,6 +107,10 @@ class RelayForegroundService : Service() {
         }
 
         val action = intent?.action
+        if (ClientVpnService.status.value.protocol != null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (action) {
             ACTION_PROXY_START -> {
                 proxyRequested = true
@@ -143,6 +148,7 @@ class RelayForegroundService : Service() {
 
         issue.value = null
         phase.value = RelayPhase.STARTING
+        current.value = current.value.copy(phase = RelayPhase.STARTING, error = null)
         runJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 resourceOwner.withLock { runRelay() }
@@ -420,6 +426,7 @@ class RelayForegroundService : Service() {
         private val resourceOwner = Mutex()
         private val current = MutableStateFlow(ServiceSnapshot())
         val snapshot = current.asStateFlow()
+        internal val serverActive get() = current.value.phase != RelayPhase.IDLE
 
         fun requestStart(context: Context, restoreProxy: Boolean = false) {
             startForeground(context, Intent(context, RelayForegroundService::class.java).apply {

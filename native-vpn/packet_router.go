@@ -32,6 +32,7 @@ type packetRouter struct {
 	subnet    netip.Prefix
 	permits   chan struct{}
 	closeOnce sync.Once
+	dialProxy func(context.Context, netip.AddrPort) (net.Conn, error)
 }
 
 func newPacketRouter(cidr string) (*packetRouter, error) {
@@ -143,8 +144,14 @@ func (r *packetRouter) tcp(request *tcp.ForwarderRequest) {
 	request.Complete(false)
 	client := gonet.NewTCPConn(&queue, endpoint)
 	defer client.Close()
-	dialer := net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}
-	remote, errDial := dialer.DialContext(r.ctx, "tcp4", destination.String())
+	dial := r.dialProxy
+	if dial == nil {
+		dialer := net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}
+		dial = func(ctx context.Context, addr netip.AddrPort) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp4", addr.String())
+		}
+	}
+	remote, errDial := dial(r.ctx, destination)
 	if errDial != nil {
 		return
 	}
@@ -154,7 +161,7 @@ func (r *packetRouter) tcp(request *tcp.ForwarderRequest) {
 
 func (r *packetRouter) udp(request *udp.ForwarderRequest) {
 	destination, ok := r.destination(request.ID())
-	if !ok || !r.admit() {
+	if !ok || (r.dialProxy != nil && destination.Port() != 53) || !r.admit() {
 		return
 	}
 	var queue waiter.Queue
@@ -167,6 +174,10 @@ func (r *packetRouter) udp(request *udp.ForwarderRequest) {
 		defer func() { <-r.permits }()
 		client := gonet.NewUDPConn(&queue, endpoint)
 		defer client.Close()
+		if r.dialProxy != nil {
+			r.forwardProxyDNS(client, destination)
+			return
+		}
 		dialer := net.Dialer{Timeout: 5 * time.Second}
 		remote, err := dialer.DialContext(r.ctx, "udp4", destination.String())
 		if err != nil {

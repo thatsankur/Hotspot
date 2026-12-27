@@ -46,7 +46,7 @@ class WireGuardTunnelManager(private val context: Context) {
 
     fun prepareVpnIntent(): Intent? = VpnService.prepare(context)
 
-    suspend fun connect(config: Config, hotspotPrefix: Ipv4Prefix): Boolean = withContext(Dispatchers.IO) {
+    suspend fun connect(config: Config, hotspotPrefix: Ipv4Prefix? = null): Boolean = withContext(Dispatchers.IO) {
         val relayTunnel = object : Tunnel {
             override fun getName() = "wg-relay"
 
@@ -60,7 +60,7 @@ class WireGuardTunnelManager(private val context: Context) {
         }
         tunnel = relayTunnel
         try {
-            val routedConfig = withoutHotspotRoute(config, hotspotPrefix)
+            val routedConfig = if (hotspotPrefix == null) config else withoutHotspotRoute(config, hotspotPrefix)
             appliedConfig = routedConfig
             check(backend.setState(relayTunnel, Tunnel.State.UP, routedConfig) == Tunnel.State.UP)
             true

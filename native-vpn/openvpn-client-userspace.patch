@@ -1,0 +1,110 @@
+--- a/openvpn/config.go
++++ b/openvpn/config.go
+@@ -4,6 +4,7 @@
+ 	"bufio"
+ 	"fmt"
+ 	"io"
++	"net"
+ 	"log/slog"
+ 	"os"
+ 	"path/filepath"
+@@ -18,6 +19,10 @@
+ // or both. The PEM material may be given inline (from an .ovpn <ca>/<cert>/<key>
+ // block) or as a file path the parser reads.
+ type Config struct {
++	PacketDevice iovpn.PacketDevice
++	LocalIP      net.IP
++
++
+ 	Remote string // server host (required)
+ 	Port   int    // server UDP port (default 1194)
+ 
+@@ -133,6 +138,11 @@
+ 	return cfg, nil
+ }
+ 
++// ParseInlineConfig parses a profile without reading any local credential files.
++func ParseInlineConfig(r io.Reader) (*Config, error) {
++	return parseConfig(r, "")
++}
++
+ // parseConfig reads the subset of the OpenVPN config format a UDP client needs:
+ // remote, proto, dev, cipher, and the ca/cert/key material (inline blocks or
+ // file paths resolved against baseDir), plus the directives that constrain
+@@ -310,6 +320,10 @@
+ 
+ // setPEMFile reads a ca/cert/key file argument into the config.
+ func (c *Config) setPEMFile(kind string, args []string, baseDir string) error {
++	if baseDir == "" {
++		return fmt.Errorf("use inline credential blocks for Android")
++	}
++
+ 	if len(args) < 1 {
+ 		return fmt.Errorf("%s needs a file path", kind)
+ 	}
+--- a/openvpn/openvpn.go
++++ b/openvpn/openvpn.go
+@@ -92,6 +92,8 @@
+ 	}
+ 	sess, res, err := iovpn.Dial(ctx, iovpn.ClientConfig{
+ 		Endpoint:     endpoint,
++		LocalIP:      cfg.LocalIP,
++		PacketDevice: cfg.PacketDevice,
+ 		CA:           cfg.CA,
+ 		Cert:         cfg.Cert,
+ 		Key:          cfg.Key,
+--- a/internal/openvpn/client.go
++++ b/internal/openvpn/client.go
+@@ -75,7 +75,9 @@
+ // options; nothing here parses text. The fields mean what they mean on
+ // openvpn.Config.
+ type ClientConfig struct {
+-	Endpoint *net.UDPAddr
++	Endpoint     *net.UDPAddr
++	LocalIP      net.IP
++	PacketDevice PacketDevice
+ 
+ 	CA, Cert, Key []byte
+ 	Cipher        string
+@@ -124,7 +126,11 @@
+ 	}
+ 
+ 	endpoint := cfg.Endpoint
+-	conn, err := net.DialUDP("udp", nil, endpoint)
++	var local *net.UDPAddr
++	if cfg.LocalIP != nil {
++		local = &net.UDPAddr{IP: cfg.LocalIP}
++	}
++	conn, err := net.DialUDP("udp", local, endpoint)
+ 	if err != nil {
+ 		return nil, client.Result{}, fmt.Errorf("openvpn: dial %s: %w", endpoint, err)
+ 	}
+@@ -164,10 +170,13 @@
+ 
+ 	// GSO: the kernel may hand the pump TCP super-frames to segment and batch
+ 	// (doc/scaling-the-data-path.md); falls back to a plain TUN transparently.
+-	tun, err := dataplane.OpenTUNGSO(cfg.TUNName)
+-	if err != nil {
+-		m.Close()
+-		return nil, client.Result{}, fmt.Errorf("openvpn: open TUN: %w", err)
++	tun := cfg.PacketDevice
++	if tun == nil {
++		tun, err = dataplane.OpenTUNGSO(cfg.TUNName)
++		if err != nil {
++			m.Close()
++			return nil, client.Result{}, fmt.Errorf("openvpn: open TUN: %w", err)
++		}
+ 	}
+ 	result.TUNName = tun.Name()
+ 
+--- a/internal/openvpn/session.go
++++ b/internal/openvpn/session.go
+@@ -156,7 +156,7 @@
+ // session is a running OpenVPN tunnel. It implements client.Session.
+ type session struct {
+ 	muxer  *muxer
+-	tun    *dataplane.TUN
++	tun    PacketDevice
+ 	pump   *dataplane.Pump
+ 	tunnel *tunnel
+ 	conn   *net.UDPConn

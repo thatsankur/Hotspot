@@ -4,6 +4,7 @@ import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,6 +32,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -49,6 +51,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.ViewModelProvider
+import com.example.wgrelay.client.ClientDashboard
+import com.example.wgrelay.client.ClientDraft
+import com.example.wgrelay.client.ClientVpnService
 import com.example.wgrelay.admin.DeviceOwnerHelper
 import com.example.wgrelay.hotspot.ConfiguredHotspotApi
 import com.example.wgrelay.hotspot.HotspotCredentials
@@ -64,6 +70,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private enum class AppMode { HOME, SERVER, CLIENT }
 
 private enum class TabTarget(val label: String, val protocol: VpnProtocol? = null) {
     HOTSPOT("Hotspot"),
@@ -102,7 +110,10 @@ class MainActivity : ComponentActivity() {
         deviceOwner = DeviceOwnerHelper(this)
         vpn = VpnServerManager(this)
         pendingTarget = savedInstanceState?.getString("pending")?.let(TabTarget::valueOf)
+        val clientDraft = ViewModelProvider(this)[ClientDraft::class.java]
         setContent {
+            var mode by rememberSaveable { mutableStateOf(AppMode.HOME) }
+            val client by ClientVpnService.status.collectAsStateWithLifecycle()
             val snapshot by RelayForegroundService.snapshot.collectAsStateWithLifecycle()
             val colors = if (isSystemInDarkTheme()) {
                 darkColorScheme(primary = Color(0xFF8ED9BE), secondaryContainer = Color(0xFF243F35))
@@ -114,7 +125,39 @@ class MainActivity : ComponentActivity() {
                     surface = Color(0xFFF5F8F6),
                 )
             }
-            MaterialTheme(colorScheme = colors) { Dashboard(snapshot) }
+            MaterialTheme(colorScheme = colors) {
+                val back = { mode = AppMode.HOME }
+                BackHandler(mode != AppMode.HOME, onBack = back)
+                when (mode) {
+                    AppMode.HOME -> Scaffold { padding ->
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(padding)
+                                .verticalScroll(rememberScrollState()).padding(24.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Text("HotShare", style = MaterialTheme.typography.headlineLarge)
+                            Text("Choose how to use this device.")
+                            Button(onClick = { mode = AppMode.SERVER }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Server")
+                            }
+                            Text(
+                                if (snapshot.phase != RelayPhase.IDLE) "Server is running"
+                                else "Share a hotspot, proxy, or VPN with other devices.",
+                            )
+                            Button(onClick = { mode = AppMode.CLIENT }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Client")
+                            }
+                            Text(
+                                client.protocol?.let {
+                                    if (client.connected) "${it.label} connected" else "${it.label} starting"
+                                } ?: "Join Wi-Fi or connect to a proxy or VPN.",
+                            )
+                        }
+                    }
+                    AppMode.SERVER -> Dashboard(snapshot, back)
+                    AppMode.CLIENT -> ClientDashboard(clientDraft, snapshot.phase != RelayPhase.IDLE, back)
+                }
+            }
         }
     }
 
@@ -130,13 +173,14 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Dashboard(snapshot: ServiceSnapshot) {
+    private fun Dashboard(snapshot: ServiceSnapshot, back: () -> Unit) {
         var tab by rememberSaveable { mutableStateOf(TabTarget.HOTSPOT) }
         var qr by remember { mutableStateOf<ConnectionShare?>(null) }
         Scaffold { padding ->
             Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+                TextButton(onClick = back) { Text("Back to modes") }
                 Text(
-                    "WireGuard Hotspot Relay",
+                    "HotShare Server",
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.padding(start = 20.dp, top = 18.dp, bottom = 12.dp),
                 )
@@ -486,6 +530,10 @@ class MainActivity : ComponentActivity() {
 
     private fun start(target: TabTarget) {
         if (pendingTarget != null) return
+        if (ClientVpnService.status.value.protocol != null) {
+            fail("Disconnect the HotShare client before starting the server.")
+            return
+        }
         pendingTarget = target
         message = null
         lifecycleScope.launch {

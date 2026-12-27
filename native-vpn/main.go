@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -24,6 +25,9 @@ type config struct {
 	Cert      string     `json:"cert"`
 	Key       string     `json:"key"`
 	Client    string     `json:"client"`
+	Profile   string     `json:"profile"`
+	Host      string     `json:"host"`
+	LocalIP   netip.Addr `json:"localIp"`
 }
 
 func main() {
@@ -38,6 +42,19 @@ func main() {
 }
 
 func run(command string) error {
+	// A client sends a JSON line first, then framed IP packets on the same pipe.
+	reader := bufio.NewReader(os.Stdin)
+	if command == "connect" {
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			return err
+		}
+		var input config
+		if err := json.Unmarshal(line, &input); err != nil {
+			return err
+		}
+		return connect(input, reader)
+	}
 	var input config
 	if command != "openvpn-init" {
 		if err := json.NewDecoder(os.Stdin).Decode(&input); err != nil {
