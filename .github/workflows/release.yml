@@ -29,7 +29,12 @@ jobs:
           java-version: '17'
 
       - name: Install Android SDK components
-        run: sdkmanager --install 'platforms;android-35' 'build-tools;34.0.0'
+        shell: bash
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ||
+                ! -x "$ANDROID_HOME/build-tools/34.0.0/aapt2" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;34.0.0'
+          fi
 
       - name: Test and build the release APK
         run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
@@ -55,7 +60,12 @@ jobs:
           java-version: '17'
 
       - name: Install Android signing tools
-        run: sdkmanager --install 'build-tools;35.0.0'
+        shell: bash
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ||
+                ! -x "$ANDROID_HOME/build-tools/35.0.0/zipalign" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;35.0.0'
+          fi
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
